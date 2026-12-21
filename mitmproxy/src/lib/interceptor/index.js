@@ -13,6 +13,7 @@ const sni = require('./impl/req/sni')
 const unVerifySsl = require('./impl/req/unVerifySsl')
 
 const baiduOcr = require('./impl/req/baiduOcr')
+const baiduSpeedup = require('./impl/req/baiduSpeedup')
 
 // response interceptor impls
 const AfterOPTIONSHeaders = require('./impl/res/AfterOPTIONSHeaders')
@@ -34,6 +35,7 @@ module.exports = [
   sni,
   unVerifySsl,
   baiduOcr,
+  baiduSpeedup,
 
   // response interceptor impls
   AfterOPTIONSHeaders,
