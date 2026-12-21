@@ -1,6 +1,5 @@
 const crypto = require('node:crypto')
 
-const CLIENT_HOST = 'pan.baidu.com'
 const DEFAULT_DURATION = 300
 const MAX_DURATION = 86400
 const TICKET_ID = '9000000001'
@@ -15,24 +14,7 @@ function normalizeDuration (value) {
   return Math.min(seconds, MAX_DURATION)
 }
 
-function parsePath (rawPath) {
-  try {
-    const url = new URL(rawPath || '/', `https://${CLIENT_HOST}`)
-    return { pathname: url.pathname, query: url.searchParams }
-  } catch {
-    return null
-  }
-}
-
-function matchAction (rOptions) {
-  if (!rOptions || String(rOptions.hostname || '').toLowerCase() !== CLIENT_HOST) {
-    return null
-  }
-  const parsed = parsePath(rOptions.path)
-  if (!parsed) {
-    return null
-  }
-  const { pathname, query } = parsed
+function matchAction (pathname, query) {
   if (pathname === '/rest/2.0/membership/product') {
     if (query.get('method') === 'strategyguideconfig' && query.get('sid') === '22') {
       return 'guide'
@@ -109,37 +91,50 @@ function consumeResponse (duration) {
   }
 }
 
-module.exports = {
-  name: 'baiduSpeedup',
-  priority: 106,
-  normalizeDuration,
-  guideResponse,
-  consumeResponse,
-  requestIntercept (context, interceptOpt, req, res) {
-    const { rOptions, log } = context
-    const action = matchAction(rOptions)
-    if (!action) {
-      return
-    }
+function sendJSON (res, status, body) {
+  const payload = JSON.stringify(body)
+  res.writeHead(status, {
+    'Content-Type': 'application/json; charset=utf-8',
+    'Cache-Control': 'no-store',
+    'Content-Length': Buffer.byteLength(payload),
+  })
+  res.end(payload)
+}
 
-    const config = interceptOpt && interceptOpt.baiduSpeedup
-    const duration = normalizeDuration(config && typeof config === 'object' ? config.duration : undefined)
-    const body = action === 'guide' ? guideResponse() : consumeResponse(duration)
-
-    // 请求不会转发到上游，把请求体读掉，保持 keep-alive 连接上的字节流对齐。
-    if (req && typeof req.resume === 'function') {
+function createRequestHandler ({ getDuration, log }) {
+  return (req, res) => {
+    if (typeof req.resume === 'function') {
       req.resume()
     }
+    let parsed
+    try {
+      parsed = new URL(req.url || '/', 'http://127.0.0.1')
+    } catch {
+      res.writeHead(400, { 'Content-Type': 'text/plain; charset=utf-8' })
+      res.end('Bad Request')
+      return
+    }
+    const action = matchAction(parsed.pathname, parsed.searchParams)
+    if (!action) {
+      res.writeHead(404, { 'Content-Type': 'text/plain; charset=utf-8' })
+      res.end('Not Found')
+      return
+    }
+    if (action === 'guide') {
+      sendJSON(res, 200, guideResponse())
+      log.info('baiduSpeedup local response: guide')
+      return
+    }
+    const duration = normalizeDuration(typeof getDuration === 'function' ? getDuration() : undefined)
+    sendJSON(res, 200, consumeResponse(duration))
+    log.info(`baiduSpeedup local response: consume, duration=${duration}s`)
+  }
+}
 
-    res.statusCode = 200
-    res.setHeader('Content-Type', 'application/json; charset=utf-8')
-    res.setHeader('Cache-Control', 'no-store')
-    res.setHeader('DS-Interceptor', `baiduSpeedup: ${action}`)
-    res.end(JSON.stringify(body))
-    log.info(`baiduSpeedup intercept: ${action}${action === 'consume' ? `, duration=${duration}s` : ''}`)
-    return true
-  },
-  is (interceptOpt) {
-    return !!interceptOpt.baiduSpeedup
-  },
+module.exports = {
+  normalizeDuration,
+  matchAction,
+  guideResponse,
+  consumeResponse,
+  createRequestHandler,
 }

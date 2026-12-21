@@ -1,24 +1,58 @@
-const DEFAULT_DURATION = 300
-const MAX_DURATION = 86400
-const RULE_PATH = '^/rest/2\\.0/membership/(?:product|privilege|priviledge)(?:\\?.*)?$'
+const { startLocalServer, closeLocalServer } = require('./local-server')
 
-function normalizeDuration (value) {
-  const seconds = Number.parseInt(value, 10)
-  if (!Number.isFinite(seconds) || seconds <= 0) {
-    return DEFAULT_DURATION
+const RULE_PATH = '^/rest/2\\.0/membership/(?:product|privilege|priviledge)(?:\\?.*)?$'
+const DEFAULT_PORT_OFFSET = 2
+
+function getPluginConfig (allConfig) {
+  return allConfig && allConfig.plugin && allConfig.plugin.baidu_speedup
+}
+
+function getLocalPort (allConfig) {
+  const pluginConfig = getPluginConfig(allConfig)
+  const configured = Number.parseInt(pluginConfig && pluginConfig.setting && pluginConfig.setting.port, 10)
+  if (Number.isFinite(configured) && configured > 0 && configured <= 65535) {
+    return configured
   }
-  return Math.min(seconds, MAX_DURATION)
+  const serverPort = Number.parseInt(allConfig && allConfig.server && allConfig.server.port, 10)
+  if (Number.isFinite(serverPort) && serverPort > 0 && serverPort < 65534) {
+    return serverPort + DEFAULT_PORT_OFFSET
+  }
+  return 31183
 }
 
 const Plugin = function (context) {
   const { config, event, log } = context
+  let localServer = null
+  let localPort = null
+
+  const getDuration = () => {
+    const pluginConfig = getPluginConfig(config.get())
+    return pluginConfig && pluginConfig.setting && pluginConfig.setting.duration
+  }
+
   const api = {
     async start () {
+      if (localServer) {
+        event.fire('status', { key: 'plugin.baidu_speedup.enabled', value: true })
+        return
+      }
+      const port = getLocalPort(config.get())
+      const server = await startLocalServer({ port, getDuration, log })
+      localServer = server
+      localPort = port
       event.fire('status', { key: 'plugin.baidu_speedup.enabled', value: true })
-      log.info('开启【百度网盘提速】插件成功')
+      log.info(`开启【百度网盘提速】插件成功，本地服务 127.0.0.1:${port}`)
     },
 
     async close () {
+      if (!localServer) {
+        event.fire('status', { key: 'plugin.baidu_speedup.enabled', value: false })
+        return
+      }
+      const server = localServer
+      localServer = null
+      localPort = null
+      await closeLocalServer(server)
       event.fire('status', { key: 'plugin.baidu_speedup.enabled', value: false })
       log.info('关闭【百度网盘提速】插件成功')
     },
@@ -29,29 +63,36 @@ const Plugin = function (context) {
     },
 
     isEnabled () {
-      const pluginConfig = config.get().plugin && config.get().plugin.baidu_speedup
+      const pluginConfig = getPluginConfig(config.get())
       return !!(pluginConfig && pluginConfig.enabled)
+    },
+
+    getLocalPort () {
+      return localPort || getLocalPort(config.get())
     },
 
     overrideRunningConfig (serverConfig) {
       const allConfig = config.get()
-      const pluginConfig = allConfig.plugin && allConfig.plugin.baidu_speedup
+      const pluginConfig = getPluginConfig(allConfig)
       if (!pluginConfig || pluginConfig.enabled !== true) {
         return
       }
       if (serverConfig.intercept && serverConfig.intercept.enabled === false) {
         return
       }
-      const duration = normalizeDuration(pluginConfig.setting && pluginConfig.setting.duration)
+      const port = getLocalPort(allConfig)
+      const target = `https://127.0.0.1:${port}\${p[0]}`
       serverConfig.intercepts = serverConfig.intercepts || {}
       const hostRules = serverConfig.intercepts['pan.baidu.com'] || {}
       hostRules[RULE_PATH] = {
         ...(hostRules[RULE_PATH] || {}),
-        baiduSpeedup: { duration },
-        desc: '百度网盘提速：本地伪造极速下载券权益与消费响应',
+        proxy: target,
+        sni: 'localhost',
+        unVerifySsl: true,
+        desc: '百度网盘提速：转发到插件本地 HTTPS 服务，由插件生成本地响应',
       }
       serverConfig.intercepts['pan.baidu.com'] = hostRules
-      log.info(`已注入百度网盘提速拦截规则，duration=${duration}s`)
+      log.info(`已注入百度网盘提速规则，本地服务 https://127.0.0.1:${port}`)
     },
   }
   return api
@@ -64,4 +105,5 @@ module.exports = {
     enabled: false,
   },
   plugin: Plugin,
+  getLocalPort,
 }
