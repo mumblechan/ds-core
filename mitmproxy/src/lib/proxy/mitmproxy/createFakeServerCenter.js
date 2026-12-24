@@ -2,6 +2,7 @@ const fs = require('node:fs')
 const forge = require('node-forge')
 const log = require('../../../utils/util.log.server')
 const FakeServersCenter = require('../tls/FakeServersCenter')
+const { isInProcessMode } = require('../../../utils/util.process')
 
 module.exports = function createFakeServerCenter ({
   maxLength,
@@ -26,6 +27,9 @@ module.exports = function createFakeServerCenter ({
     }
   } catch (e) {
     log.error('Can not find `CA certificate` or `CA key`:', e)
+    if (isInProcessMode()) {
+      throw new Error(`Can not find CA certificate or CA key: ${e.message || e}`)
+    }
     process.exit(1)
   }
 

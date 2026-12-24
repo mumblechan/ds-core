@@ -1,4 +1,6 @@
 const pluginConfig = require('./config')
+const { isOhos } = require('../../../utils/util.platform')
+const { writePluginGuide, removePluginGuide } = require('../../../utils/util.plugin-ohos')
 
 const Plugin = function (context) {
   const { config, shell, event, log } = context
@@ -6,7 +8,10 @@ const Plugin = function (context) {
     async start () {
       const ip = '127.0.0.1'
       const port = config.get().server.port
-      await pluginApi.setProxy(ip, port)
+      const setRet = await pluginApi.setProxy(ip, port)
+      if (isOhos()) {
+        return { ip, port, manual: true, filePath: setRet && setRet.filePath }
+      }
       return { ip, port }
     },
 
@@ -43,6 +48,18 @@ const Plugin = function (context) {
         }
       }
 
+      if (isOhos()) {
+        const guide = writePluginGuide('git', 'Git 代理', [
+          '鸿蒙平台上本插件不直接修改用户 git 配置，请在终端中按需执行以下命令：',
+          '```sh',
+          ...argsList.map(args => ['git', ...args].map(a => (/[\s]/.test(a) ? `"${a}"` : a)).join(' ')),
+          '```',
+        ])
+        event.fire('status', { key: 'plugin.git.enabled', value: true })
+        log.info('鸿蒙平台已生成 Git 代理指引文件:', guide)
+        return { manual: true, filePath: guide }
+      }
+
       const ret = []
       for (const args of argsList) {
         ret.push(await shell.execFile('git', args, { windowsHide: true }))
@@ -55,6 +72,12 @@ const Plugin = function (context) {
 
     // 当手动修改过 `~/.gitconfig` 时，`unset` 可能会执行失败，所以除了第一条命令外，其他命令都添加了try-catch，防止关闭Git代理失败
     async unsetProxy () {
+      if (isOhos()) {
+        const filePath = removePluginGuide('git')
+        event.fire('status', { key: 'plugin.git.enabled', value: false })
+        log.info('鸿蒙平台已移除 Git 代理指引文件:', filePath)
+        return { manual: true, filePath }
+      }
       const ret = await shell.execFile('git', ['config', '--global', '--unset', 'http.proxy'], { windowsHide: true })
 
       try {

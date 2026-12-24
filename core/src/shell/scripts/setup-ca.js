@@ -1,4 +1,5 @@
 const fs = require('node:fs')
+const path = require('node:path')
 const sudoPrompt = require('@vscode/sudo-prompt')
 const log = require('../../utils/util.log.core')
 const Shell = require('../shell')
@@ -100,7 +101,37 @@ async function installLinuxCa (exec, certPath) {
   throw new Error('无法识别 Linux 发行版的 CA 安装方式（需要 update-ca-certificates 或 update-ca-trust/trust）')
 }
 
+function getOhosCaExportDir () {
+  const base = process.env.DEV_SIDECAR_USER_BASE_PATH
+  if (base) {
+    return path.join(path.resolve(base), 'ca')
+  }
+  return path.join(process.env.HOME || '/', '.dev-sidecar', 'ca')
+}
+
 const executor = {
+  async ohos (exec, { certPath }) {
+    assertCert(certPath)
+    const exportDir = getOhosCaExportDir()
+    fs.mkdirSync(exportDir, { recursive: true })
+    const dest = path.join(exportDir, 'dev-sidecar.ca.crt')
+    fs.copyFileSync(certPath, dest)
+    let downloadPath = null
+    const downloadDir = process.env.DEV_SIDECAR_DOWNLOAD_DIR
+    if (downloadDir) {
+      try {
+        fs.mkdirSync(downloadDir, { recursive: true })
+        const target = path.join(downloadDir, 'dev-sidecar.ca.crt')
+        fs.copyFileSync(certPath, target)
+        downloadPath = target
+      } catch (e) {
+        log.warn('复制根证书到下载目录失败（可继续使用应用数据目录中的证书）:', e.message || e)
+      }
+    }
+    const finalPath = downloadPath || dest
+    log.info('已导出根证书（鸿蒙需在系统证书管理中手动安装）:', finalPath)
+    return { success: true, method: 'ohos:export', certPath: finalPath, dataPath: dest, downloadPath }
+  },
   async windows (exec, { certPath }) {
     assertCert(certPath)
     const cmds = [`start "" "${certPath}"`]

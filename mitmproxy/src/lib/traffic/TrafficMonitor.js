@@ -1,4 +1,5 @@
 const log = require('../../utils/util.log.server')
+const { postMessage } = require('../../utils/util.process')
 
 // 单端口代理：HTTP 与 HTTPS CONNECT 共用同一端口（默认 31181）
 const DEFAULT_PROXY_PORTS = [31181]
@@ -418,14 +419,8 @@ class TrafficMonitor {
   }
 
   send (stats) {
-    if (typeof process.send !== 'function') {
-      return
-    }
     try {
-      // IPC 通道可能已关闭（父进程退出，CLI 场景常见）：直接 send 会抛 ERR_IPC_CHANNEL_CLOSED
-      if (process.connected && typeof process.send === 'function') {
-      process.send({ type: 'traffic', event: { key: 'stats', value: stats } })
-      }
+      postMessage({ type: 'traffic', event: { key: 'stats', value: stats } })
     } catch (e) {
       log.debug('[traffic] 发送流量统计失败:', e.message)
     }

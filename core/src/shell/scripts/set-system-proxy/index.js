@@ -549,10 +549,30 @@ function sudoExecMac (cmd) {
 
 // ── 环境变量代理设置（Linux/macOS） ───────────────────
 
-const PROXY_ENV_FILE = path.join(
-  process.env.USERPROFILE || process.env.HOME || '/',
-  '.dev-sidecar/proxy.env',
-)
+function getProxyEnvFilePath () {
+  const base = process.env.DEV_SIDECAR_USER_BASE_PATH
+  if (base) {
+    return path.join(path.resolve(base), 'proxy.env')
+  }
+  return path.join(
+    process.env.USERPROFILE || process.env.HOME || '/',
+    '.dev-sidecar/proxy.env',
+  )
+}
+
+function removeProxyEnvFile () {
+  const proxyEnvFile = getProxyEnvFilePath()
+  try {
+    if (fs.existsSync(proxyEnvFile)) {
+      fs.unlinkSync(proxyEnvFile)
+      log.info('已删除代理环境变量文件:', proxyEnvFile)
+      return true
+    }
+  } catch (e) {
+    log.error('删除代理环境变量文件失败:', e)
+  }
+  return false
+}
 
 function detectShell () {
   // 优先使用 $SHELL 环境变量
@@ -603,10 +623,11 @@ function writeProxyEnvFile (ip, port, proxyHttp) {
     lines.push(`export HTTP_PROXY="http://${ip}:${port}"`)
     lines.push(`export http_proxy="http://${ip}:${port}"`)
   }
+  const proxyEnvFile = getProxyEnvFilePath()
   try {
-    fs.mkdirSync(path.dirname(PROXY_ENV_FILE), { recursive: true })
-    fs.writeFileSync(PROXY_ENV_FILE, lines.join('\n') + '\n')
-    log.info('写入代理环境变量文件:', PROXY_ENV_FILE)
+    fs.mkdirSync(path.dirname(proxyEnvFile), { recursive: true })
+    fs.writeFileSync(proxyEnvFile, lines.join('\n') + '\n')
+    log.info('写入代理环境变量文件:', proxyEnvFile)
   } catch (e) {
     log.error('写入代理环境变量文件失败:', e)
   }
@@ -615,7 +636,7 @@ function writeProxyEnvFile (ip, port, proxyHttp) {
 function addProxyEnvToShellProfile () {
   const shell = detectShell()
   const profilePath = getShellProfilePath(shell)
-  const sourceLine = getSourceCommand(shell, PROXY_ENV_FILE)
+  const sourceLine = getSourceCommand(shell, getProxyEnvFilePath())
   const comment = getSourceComment(shell)
 
   try {
@@ -636,19 +657,12 @@ function addProxyEnvToShellProfile () {
 
 function removeProxyEnvFromShellProfile () {
   // 删除 proxy.env 文件
-  try {
-    if (fs.existsSync(PROXY_ENV_FILE)) {
-      fs.unlinkSync(PROXY_ENV_FILE)
-      log.info('已删除代理环境变量文件:', PROXY_ENV_FILE)
-    }
-  } catch (e) {
-    log.error('删除代理环境变量文件失败:', e)
-  }
+  removeProxyEnvFile()
 
   // 从 shell profile 中移除 source 行
   const shell = detectShell()
   const profilePath = getShellProfilePath(shell)
-  const sourceLine = getSourceCommand(shell, PROXY_ENV_FILE)
+  const sourceLine = getSourceCommand(shell, getProxyEnvFilePath())
   const comment = getSourceComment(shell)
 
   try {
@@ -890,6 +904,20 @@ const executor = {
         log.warn('gsettings 关闭系统代理失败（可能无桌面环境）')
       }
     }
+  },
+  async ohos (exec, params = {}) {
+    const { ip, port, setEnv } = params
+    if (ip != null) {
+      loadConfig()
+      if (setEnv) {
+        writeProxyEnvFile(ip, port, config.get().proxy.proxyHttp)
+      }
+      log.info(`鸿蒙系统代理需手动配置：${ip}:${port}（系统设置 → 网络与互联网 → 代理）`)
+      return { manual: true, ip, port }
+    }
+    const cleared = removeProxyEnvFile()
+    log.info('鸿蒙系统代理：已清理应用侧代理环境文件，请在系统网络设置中关闭手动代理')
+    return { manual: true, cleared }
   },
   async mac (exec, params = {}) {
     const wifiAdaptor = await getMacNetworkService(exec)

@@ -13,6 +13,8 @@ const secretVault = secretVaultModule.vault || secretVaultModule
 const { prepareCa, CA_KEY_ENV } = require('../../utils/util.ca-store')
 const { writeFilePrivate } = require('../../utils/util.fs-private')
 const { buildRemoteConfigFetchRules } = require('../../config/remote-config-rule')
+const { isOhos } = require('../../utils/util.platform')
+const { startInProcess } = require('./launcher')
 
 let server = null
 function fireStatus (status) {
@@ -223,7 +225,31 @@ const serverApi = {
       log.error('保存 running.json 运行时配置文件失败:', runningConfigPath, ', error:', e)
       throw e
     }
-    const serverProcess = fork(mitmproxyPath, [runningConfigPath], Object.keys(pluginEnv).length > 0 ? { env: { ...process.env, ...pluginEnv } } : undefined)
+    const handleServerMessage = (msg) => {
+      log.debug('收到子进程消息:', JSON.stringify(msg))
+      if (msg.type === 'status') {
+        fireStatus(msg.event)
+      } else if (msg.type === 'error') {
+        let code = ''
+        if (msg.event.code) {
+          code = msg.event.code
+        }
+        fireStatus(false) // 启动失败
+        event.fire('error', { key: 'server', value: code, error: msg.event, message: msg.message })
+      } else if (msg.type === 'speed') {
+        event.fire('speed', msg.event)
+      } else if (msg.type === 'traffic') {
+        event.fire('traffic', msg.event)
+      }
+    }
+    let serverProcess
+    if (isOhos()) {
+      // 鸿蒙 Electron 主进程无法 fork 子进程（Gate 0 实测 EACCES/ENOENT），改在同进程启动 mitmproxy
+      serverProcess = startInProcess({ runningConfigPath, env: pluginEnv, onMessage: handleServerMessage })
+    } else {
+      serverProcess = fork(mitmproxyPath, [runningConfigPath], Object.keys(pluginEnv).length > 0 ? { env: { ...process.env, ...pluginEnv } } : undefined)
+      serverProcess.on('message', handleServerMessage)
+    }
     server = {
       id: serverProcess.pid,
       process: serverProcess,
@@ -245,23 +271,6 @@ const serverApi = {
     })
     serverProcess.on('uncaughtException', (err, origin) => {
       log.error('server process uncaughtException:', err)
-    })
-    serverProcess.on('message', (msg) => {
-      log.debug('收到子进程消息:', JSON.stringify(msg))
-      if (msg.type === 'status') {
-        fireStatus(msg.event)
-      } else if (msg.type === 'error') {
-        let code = ''
-        if (msg.event.code) {
-          code = msg.event.code
-        }
-        fireStatus(false) // 启动失败
-        event.fire('error', { key: 'server', value: code, error: msg.event, message: msg.message })
-      } else if (msg.type === 'speed') {
-        event.fire('speed', msg.event)
-      } else if (msg.type === 'traffic') {
-        event.fire('traffic', msg.event)
-      }
     })
     return { port: serverConfig.port }
   },

@@ -38,6 +38,9 @@ const executor = {
   async mac (exec, { port }) {
     throw new Error('不支持此操作')
   },
+  async ohos () {
+    return undefined
+  },
 }
 
 module.exports = async function (args) {

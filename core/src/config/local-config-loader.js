@@ -12,7 +12,8 @@ const CF_ACCESS_SECRET_PLACEHOLDER = '${env:DS_XGET_CF_ACCESS_SECRET}'
 
 function getUserBasePath (autoCreate = true) {
   const userHome = process.env.USERPROFILE || process.env.HOME || '/'
-  const dir = path.resolve(userHome, './.dev-sidecar')
+  const override = process.env.DEV_SIDECAR_USER_BASE_PATH
+  const dir = override ? path.resolve(override) : path.resolve(userHome, './.dev-sidecar')
 
   // 自动创建目录
   if (autoCreate && !fs.existsSync(dir)) {

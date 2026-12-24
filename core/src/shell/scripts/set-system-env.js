@@ -349,6 +349,29 @@ const executor = {
     }
   },
 
+  async ohos (exec, { list }) {
+    try {
+      const base = process.env.DEV_SIDECAR_USER_BASE_PATH
+        ? path.resolve(process.env.DEV_SIDECAR_USER_BASE_PATH)
+        : path.join(process.env.HOME || '/', '.dev-sidecar')
+      fs.mkdirSync(base, { recursive: true })
+      const filePath = path.join(base, 'ohos-env.sh')
+      const lines = ['# dev-sidecar 环境变量（鸿蒙终端中执行 source 生效）']
+      for (const item of list || []) {
+        if (!item || !item.key) {
+          continue
+        }
+        lines.push(`export ${item.key}="${String(item.value ?? '').replace(/"/g, '\\"')}"`)
+      }
+      fs.writeFileSync(filePath, lines.join('\n') + '\n')
+      injectProcessEnv(list)
+      log.info('鸿蒙环境变量已写入:', filePath)
+      return { success: true, scope: 'ohos:env-file', filePath }
+    } catch (e) {
+      return { success: false, error: 'Failed to set environment variables', details: e.message || String(e) }
+    }
+  },
+
   async mac (exec, { list }) {
     try {
       const results = await applyMacEnv(list)

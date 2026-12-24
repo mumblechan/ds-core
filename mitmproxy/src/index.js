@@ -58,7 +58,7 @@ const api = {
     }
     servers = newServers
 
-    registerProcessListener()
+    registerProcessListener(Boolean(setting && setting.inProcess === true))
   },
   async close () {
     trafficMonitor.stop()
@@ -95,20 +95,27 @@ const api = {
   },
 }
 
-function registerProcessListener () {
-  process.on('message', (msg) => {
-    log.info('child get msg:', JSON.stringify(msg))
-    if (msg.type === 'action') {
-      api[msg.event.key](msg.event.params)
-    } else if (msg.type === 'speed') {
-      speedTest.action(msg.event)
-    }
-  })
+let processListenerRegistered = false
+function registerProcessListener (inProcess = false) {
+  if (processListenerRegistered) {
+    return
+  }
+  processListenerRegistered = true
+  if (!inProcess) {
+    process.on('message', (msg) => {
+      log.info('child get msg:', JSON.stringify(msg))
+      if (msg.type === 'action') {
+        api[msg.event.key](msg.event.params)
+      } else if (msg.type === 'speed') {
+        speedTest.action(msg.event)
+      }
+    })
 
-  process.on('SIGINT', () => {
-    log.info('on sigint : closed ')
-    process.exit(0)
-  })
+    process.on('SIGINT', () => {
+      log.info('on sigint : closed ')
+      process.exit(0)
+    })
+  }
 
   // 避免异常崩溃
   process.on('uncaughtException', (err) => {
@@ -142,4 +149,5 @@ module.exports = {
   config: proxyConfig,
   log,
   speedTest,
+  _registerProcessListener: registerProcessListener,
 }

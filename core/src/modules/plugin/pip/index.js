@@ -1,9 +1,24 @@
 const pipConfig = require('./config')
+const { isOhos } = require('../../../utils/util.platform')
+const { writePluginGuide, removePluginGuide } = require('../../../utils/util.plugin-ohos')
 
 const PipPlugin = function (context) {
   const { config, shell, event, log } = context
   const api = {
     async start () {
+      if (isOhos()) {
+        const setting = config.get().plugin.pip.setting
+        const guide = writePluginGuide('pip', 'Pip 镜像源', [
+          '鸿蒙平台上本插件不直接修改 pip 配置，请在终端中按需执行：',
+          '```sh',
+          `pip config set global.index-url ${setting.registry}`,
+          `pip config set global.trusted-host ${setting.trustedHost}`,
+          '```',
+        ])
+        event.fire('status', { key: 'plugin.pip.enabled', value: true })
+        log.info('鸿蒙平台已生成 Pip 指引文件:', guide)
+        return { manual: true, filePath: guide }
+      }
       await api.setRegistry({ registry: config.get().plugin.pip.setting.registry })
       await api.setTrustedHost(config.get().plugin.pip.setting.trustedHost)
       event.fire('status', { key: 'plugin.pip.enabled', value: true })
@@ -11,6 +26,12 @@ const PipPlugin = function (context) {
     },
 
     async close () {
+      if (isOhos()) {
+        const filePath = removePluginGuide('pip')
+        event.fire('status', { key: 'plugin.pip.enabled', value: false })
+        log.info('鸿蒙平台已移除 Pip 指引文件:', filePath)
+        return { manual: true, filePath }
+      }
       event.fire('status', { key: 'plugin.pip.enabled', value: false })
       log.info('关闭【Pip】代理成功')
     },
@@ -24,6 +45,9 @@ const PipPlugin = function (context) {
     },
 
     async getPipEnv () {
+      if (isOhos()) {
+        return {}
+      }
       const command = config.get().plugin.pip.setting.command
       let ret = await shell.exec([`${command} config list`], { type: 'cmd' })
       if (ret != null) {
@@ -47,6 +71,9 @@ const PipPlugin = function (context) {
     },
 
     async setPipEnv (list) {
+      if (isOhos()) {
+        return { manual: true }
+      }
       const command = config.get().plugin.pip.setting.command
       const cmds = []
       for (const item of list) {
@@ -60,6 +87,9 @@ const PipPlugin = function (context) {
     },
 
     async unsetPipEnv (list) {
+      if (isOhos()) {
+        return { manual: true }
+      }
       const command = config.get().plugin.pip.setting.command
       const cmds = []
       for (const item of list) {

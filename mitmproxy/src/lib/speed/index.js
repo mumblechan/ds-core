@@ -3,6 +3,7 @@ const log = require('../../utils/util.log.server')
 const config = require('./config')
 const cloudflareRoute = require('../cloudflareRoute')
 const SpeedTester = require('./SpeedTester.js')
+const { postMessage } = require('../../utils/util.process')
 
 const SpeedTestPool = {
 }
@@ -93,10 +94,8 @@ function action (event) {
   if (event.key === 'reTest') {
     reSpeedTest()
   } else if (event.key === 'getList') {
-    // IPC 通道可能已关闭（父进程退出，CLI 场景常见）：直接 send 会抛 ERR_IPC_CHANNEL_CLOSED
-    if (process.connected && typeof process.send === 'function') {
-    process.send({ type: 'speed', event: { key: 'getList', value: getAllSpeedTester() } })
-    }
+    // 子进程通过 IPC 发送；同进程模式经 util.process 的 sink 路由
+    postMessage({ type: 'speed', event: { key: 'getList', value: getAllSpeedTester() } })
   }
 }
 module.exports = {

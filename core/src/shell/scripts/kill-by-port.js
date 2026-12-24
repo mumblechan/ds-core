@@ -1,3 +1,4 @@
+const fs = require('node:fs')
 const Shell = require('../shell')
 
 const execute = Shell.execute
@@ -82,8 +83,86 @@ const executor = {
     // macOS 与 Linux 采用相同策略
     return executor.linux(exec, { port })
   },
+
+  async ohos (exec, { port }) {
+    try {
+      const inodes = new Set()
+      for (const f of ['/proc/net/tcp', '/proc/net/tcp6']) {
+        try {
+          for (const inode of parseProcNetTcpForPort(fs.readFileSync(f, 'utf8'), port)) {
+            inodes.add(inode)
+          }
+        } catch {
+          // /proc 文件不可读时跳过
+        }
+      }
+      if (inodes.size === 0) {
+        return false
+      }
+      const pids = new Set()
+      for (const pid of fs.readdirSync('/proc')) {
+        if (!/^\d+$/.test(pid) || Number(pid) === process.pid) {
+          continue
+        }
+        let fds
+        try {
+          fds = fs.readdirSync(`/proc/${pid}/fd`)
+        } catch {
+          continue
+        }
+        for (const fd of fds) {
+          try {
+            const link = fs.readlinkSync(`/proc/${pid}/fd/${fd}`)
+            const m = /^socket:\[(\d+)\]$/.exec(link)
+            if (m && inodes.has(Number(m[1]))) {
+              pids.add(Number(pid))
+            }
+          } catch {
+            // 忽略无权访问的 fd
+          }
+        }
+      }
+      let killed = false
+      for (const pid of pids) {
+        try {
+          process.kill(pid, 'SIGKILL')
+          killed = true
+        } catch {
+          // 忽略进程已退出或无权终止
+        }
+      }
+      return killed
+    } catch {
+      return false
+    }
+  },
+}
+
+function parseProcNetTcpForPort (content, port) {
+  const portHex = (port & 0xFFFF).toString(16).toUpperCase().padStart(4, '0')
+  const inodes = []
+  for (const line of String(content || '').split('\n')) {
+    const cols = line.trim().split(/\s+/)
+    if (cols.length < 10) {
+      continue
+    }
+    const local = cols[1]
+    const [addr, hexPort] = local.split(':')
+    if (!addr || !hexPort || hexPort.toUpperCase() !== portHex) {
+      continue
+    }
+    if (cols[3].toUpperCase() !== '0A') {
+      continue
+    }
+    const inode = Number(cols[9])
+    if (Number.isFinite(inode) && inode > 0) {
+      inodes.push(inode)
+    }
+  }
+  return inodes
 }
 
 module.exports = async function (args) {
   return execute(executor, args)
 }
+module.exports.parseProcNetTcpForPort = parseProcNetTcpForPort

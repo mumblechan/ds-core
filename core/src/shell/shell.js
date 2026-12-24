@@ -3,6 +3,7 @@ const os = require('node:os')
 const fixPath = require('fix-path')
 const PowerShell = require('node-powershell')
 const log = require('../utils/util.log.core')
+const { isOhos } = require('../utils/util.platform')
 
 fixPath()
 
@@ -21,6 +22,19 @@ class LinuxSystemShell extends SystemShell {
     const body = cmds.map(c => String(c).trim()).filter(Boolean).join(' && ')
     if (body) {
       await childExec(body, { shell: '/bin/bash' })
+    }
+  }
+}
+
+class OhosSystemShell extends SystemShell {
+  static async exec (cmds) {
+    if (typeof cmds === 'string') {
+      cmds = [cmds]
+    }
+    // 鸿蒙设备提供 /bin/sh（无 bash），直接使用默认 POSIX shell
+    const body = cmds.map(c => String(c).trim()).filter(Boolean).join(' && ')
+    if (body) {
+      return await childExec(body)
     }
   }
 }
@@ -144,6 +158,8 @@ function getSystemShell () {
       return DarwinSystemShell
     case 'linux':
       return LinuxSystemShell
+    case 'ohos':
+      return OhosSystemShell
     case 'windows':
       return WindowsSystemShell
     default:
@@ -152,6 +168,9 @@ function getSystemShell () {
 }
 
 function getSystemPlatform (throwIfUnknown = false) {
+  if (isOhos()) {
+    return 'ohos'
+  }
   switch (os.platform()) {
     case 'darwin':
       return 'mac'

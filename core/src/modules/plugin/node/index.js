@@ -2,6 +2,8 @@ const fs = require('node:fs')
 const path = require('node:path')
 const jsonApi = require('@blue-frontier/mitmproxy/src/json')
 const nodeConfig = require('./config')
+const { isOhos } = require('../../../utils/util.platform')
+const { writePluginGuide, removePluginGuide } = require('../../../utils/util.plugin-ohos')
 
 function getUserNpmrcPath () {
   return path.join(process.env.USERPROFILE || process.env.HOME || '', '.npmrc')
@@ -44,19 +46,39 @@ const NodePlugin = function (context) {
 
   const nodeApi = {
     async start () {
+      const ip = '127.0.0.1'
+      const port = config.get().server.port
+      if (isOhos()) {
+        const envMap = config.get().plugin.node.envVariables || {}
+        const guide = writePluginGuide('node', 'Node/npm 代理', [
+          '鸿蒙平台上本插件不直接修改 npm 与终端环境变量，请在终端中按需执行：',
+          '```sh',
+          `npm config set proxy=http://${ip}:${port}`,
+          `npm config set https-proxy=http://${ip}:${port}`,
+          ...Object.keys(envMap).map(key => `export ${key}="${envMap[key]}"`),
+          '```',
+        ])
+        event.fire('status', { key: 'plugin.node.enabled', value: true })
+        log.info('鸿蒙平台已生成 Node/npm 代理指引文件:', guide)
+        return { ip, port, manual: true, filePath: guide }
+      }
       try {
         await nodeApi.setVariables()
       } catch (err) {
         log.warn('set variables error:', err)
       }
 
-      const ip = '127.0.0.1'
-      const port = config.get().server.port
       await nodeApi.setProxy(ip, port)
       return { ip, port }
     },
 
     async close () {
+      if (isOhos()) {
+        const filePath = removePluginGuide('node')
+        event.fire('status', { key: 'plugin.node.enabled', value: false })
+        log.info('鸿蒙平台已移除 Node/npm 代理指引文件:', filePath)
+        return { manual: true, filePath }
+      }
       return nodeApi.unsetProxy()
     },
 
@@ -66,9 +88,15 @@ const NodePlugin = function (context) {
     },
 
     async save (newConfig) {
+      if (isOhos()) {
+        return nodeApi.start()
+      }
       await nodeApi.setVariables()
     },
     async getNpmEnv () {
+      if (isOhos()) {
+        return {}
+      }
       const command = config.get().plugin.node.setting.command || 'npm'
 
       const ret = await runNpm([`${command} config list --json`], { type: 'cmd' })
@@ -80,6 +108,9 @@ const NodePlugin = function (context) {
     },
 
     async setNpmEnv (list) {
+      if (isOhos()) {
+        return { manual: true }
+      }
       const command = config.get().plugin.node.setting.command || 'npm'
 
       // npm config set 支持一次设置多个 key=value，合并成一条命令，避免启动多个 npm 进程拖慢速度
@@ -104,6 +135,9 @@ const NodePlugin = function (context) {
     },
 
     async unsetNpmEnv (list) {
+      if (isOhos()) {
+        return { manual: true }
+      }
       const command = config.get().plugin.node.setting.command || 'npm'
 
       // npm config delete 支持一次删除多个 key，合并成一条命令
@@ -114,6 +148,9 @@ const NodePlugin = function (context) {
     },
 
     async setYarnEnv (list) {
+      if (isOhos()) {
+        return { manual: true }
+      }
       const cmds = []
       log.debug('yarn set:', JSON.stringify(list))
       for (const item of list) {
@@ -127,6 +164,9 @@ const NodePlugin = function (context) {
     },
 
     async unsetYarnEnv (list) {
+      if (isOhos()) {
+        return { manual: true }
+      }
       const cmds = []
       for (const item of list) {
         cmds.push(`yarn config delete ${item} `)
@@ -168,6 +208,16 @@ const NodePlugin = function (context) {
 
     async setVariables () {
       const nodeConfig = config.get().plugin.node
+      if (isOhos()) {
+        const envMap = nodeConfig.envVariables || {}
+        const filePath = writePluginGuide('node', 'Node/npm 代理', [
+          '鸿蒙平台上本插件不直接修改 npm 与终端环境变量，请在终端中按需执行：',
+          '```sh',
+          ...Object.keys(envMap).map(key => `export ${key}="${envMap[key]}"`),
+          '```',
+        ])
+        return { manual: true, filePath }
+      }
       const envMap = nodeConfig.envVariables || {}
       const variables = nodeConfig.variables || {}
 
@@ -212,6 +262,18 @@ const NodePlugin = function (context) {
     },
 
     async setProxy (ip, port) {
+      if (isOhos()) {
+        const guide = writePluginGuide('node', 'Node/npm 代理', [
+          '鸿蒙平台上本插件不直接修改 npm 与终端环境变量，请在终端中按需执行：',
+          '```sh',
+          `npm config set proxy=http://${ip}:${port}`,
+          `npm config set https-proxy=http://${ip}:${port}`,
+          '```',
+        ])
+        event.fire('status', { key: 'plugin.node.enabled', value: true })
+        log.info('鸿蒙平台已生成 Node/npm 代理指引文件:', guide)
+        return { manual: true, filePath: guide }
+      }
       const command = config.get().plugin.node.setting.command || 'npm'
 
       // npm config set 支持一次设置多个 key=value，合并成一条命令
@@ -258,6 +320,12 @@ const NodePlugin = function (context) {
     },
 
     async unsetProxy () {
+      if (isOhos()) {
+        const filePath = removePluginGuide('node')
+        event.fire('status', { key: 'plugin.node.enabled', value: false })
+        log.info('鸿蒙平台已移除 Node/npm 代理指引文件:', filePath)
+        return { manual: true, filePath }
+      }
       const command = config.get().plugin.node.setting.command || 'npm'
 
       // npm config delete 支持一次删除多个 key，合并成一条命令

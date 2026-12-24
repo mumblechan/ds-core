@@ -47,18 +47,9 @@ const appenderConfig = {
 }
 
 let log = null
+let configuredCategories = []
 
-// 设置一组日志配置
-function log4jsConfigure (categories) {
-  if (logDisabled) {
-    return
-  }
-
-  if (log != null) {
-    log.error('当前进程已经设置过日志配置，无法再设置更多日志配置:', categories)
-    return
-  }
-
+function buildLog4jsConfig (categories) {
   const config = {
     appenders: logToConsole ? { std: { type: 'stdout' } } : {},
     categories: {
@@ -66,19 +57,33 @@ function log4jsConfigure (categories) {
       default: { appenders: logToConsole ? ['std'] : [categories[0]], level },
     },
   }
-
   for (const category of categories) {
     config.appenders[category] = { ...appenderConfig, filename: path.join(basePath, `/${category}.log`) }
     config.categories[category] = { appenders: logToConsole ? [category, 'std'] : [category], level }
   }
+  return config
+}
 
+// 设置一组日志配置（同进程内新增 category 时合并到已有配置，例如鸿蒙同进程 mitmproxy 的 server 日志）
+function log4jsConfigure (categories) {
+  if (logDisabled) {
+    return
+  }
+
+  const fresh = categories.filter(category => !configuredCategories.includes(category))
+  if (log != null && fresh.length === 0) {
+    return
+  }
+  configuredCategories = [...configuredCategories, ...fresh]
+  const config = buildLog4jsConfig(configuredCategories)
   log4js.configure(config)
 
-  // 拿第一个日志类型来logger并设置到log变量中
-  log = log4js.getLogger(categories[0])
-  logOrConsole.setLogger(log)
-
-  log.info(`设置日志配置完成，进程ID: ${process.pid}，categories：[${categories}]，config:`, JSON.stringify(config))
+  if (log == null) {
+    // 拿第一个日志类型来logger并设置到log变量中
+    log = log4js.getLogger(configuredCategories[0])
+    logOrConsole.setLogger(log)
+  }
+  log.info(`设置日志配置完成，进程ID: ${process.pid}，categories：[${configuredCategories}]，config:`, JSON.stringify(config))
 }
 
 module.exports = {
@@ -108,10 +113,10 @@ module.exports = {
       if (log == null) {
         log4jsConfigure([category])
       } else if (category !== log.category) {
-        log.error(`当前进程已经设置过日志配置，无法再设置 "${category}" 的配置，先临时返回 "${log.category}" 的 log 进行日志记录。如果与其他类型的日志在同一进程中写入，请参照 core 和 gui 一起配置`)
+        log4jsConfigure([category])
       }
 
-      return wrapLogger(log)
+      return wrapLogger(log4js.getLogger(category))
     }
   },
 }
